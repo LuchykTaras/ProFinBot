@@ -11,6 +11,7 @@ import {
 import '@xyflow/react/dist/style.css';
 import './styles.css';
 import { Cabinet, Leads } from './leads.jsx';
+import { Overview } from './overview.jsx';
 
 const blocks = [
   { id: 'start', label: 'Старт', icon: Play, x: 0, width: 144 },
@@ -89,7 +90,7 @@ function Inspector({ block, contactField, setContactField }) {
 }
 
 function App({ logout, expire }) {
-  const [showLeads, setShowLeads] = useState(false);
+  const [activePage, setActivePage] = useState('Огляд');
   const [nodes, setNodes, onNodesChange] = useNodesState(initialNodes);
   const [edges, setEdges, onEdgesChange] = useEdgesState(initialEdges);
   const [contactField, setContactField] = useState('phone');
@@ -117,13 +118,13 @@ function App({ logout, expire }) {
       <aside className="sidebar">
         <div className="brand">ProFin</div>
         <nav aria-label="Головне меню">
-                   {navigation.map(([label, Icon]) => ['Воронки', 'Заявки'].includes(label) ? (
+                   {navigation.map(([label, Icon]) => ['Огляд', 'Воронки', 'Заявки'].includes(label) ? (
             <button
               className="nav-item"
               type="button"
               key={label}
-              aria-current={showLeads === (label === 'Заявки') ? 'page' : undefined}
-              onClick={() => setShowLeads(label === 'Заявки')}
+              aria-current={activePage === label ? 'page' : undefined}
+              onClick={() => setActivePage(label)}
             >
               <Icon size={24} aria-hidden="true" />{label}
             </button>
@@ -135,16 +136,54 @@ function App({ logout, expire }) {
         </nav>
       </aside>
       <header className="header">
-                <h1>{showLeads ? 'Заявки' : 'Аудит ProFin'}</h1>
+                <h1>{activePage === 'Воронки' ? 'Аудит ProFin' : activePage}</h1>
         <div className="header-actions">
-          <button className="test-button" type="button" onClick={logout}>Вийти</button>
-          {!showLeads && <>
-            <button className="test-button" type="button" onClick={testFunnel}>Тестувати</button>
-            <button className="publish-button" type="button" disabled title="Потрібне підключення API">Опублікувати</button>
-          </>}
-        </div>
+  <button
+    className="test-button"
+    type="button"
+    onClick={logout}
+  >
+    Вийти
+  </button>
+
+  {activePage === 'Огляд' && (
+    <button
+      className="publish-button"
+      type="button"
+      disabled
+      title="Майстер створення воронок ще не підключено"
+    >
+      + Створити воронку
+    </button>
+  )}
+
+  {activePage === 'Воронки' && (
+    <>
+      <button
+        className="test-button"
+        type="button"
+        onClick={testFunnel}
+      >
+        Тестувати
+      </button>
+
+      <button
+        className="publish-button"
+        type="button"
+        disabled
+        title="Потрібне підключення API"
+      >
+        Опублікувати
+      </button>
+    </>
+  )}
+</div>
       </header>
-            {showLeads ? <Leads expire={expire} /> : <main className="workspace" id="constructor">
+            {activePage === 'Огляд'
+            ? <Overview expire={expire} />
+            : activePage === 'Заявки'
+            ? <Leads expire={expire} />
+            : <main className="workspace" id="constructor">
         <section className="canvas" aria-label="Схема воронки">
           <ReactFlow
             nodes={nodes} edges={edges} nodeTypes={nodeTypes} defaultEdgeOptions={edgeOptions}

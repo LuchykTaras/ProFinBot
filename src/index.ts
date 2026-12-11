@@ -1,69 +1,34 @@
-type BotEnv = {
-  TELEGRAM_WEBHOOK_SECRET?: string;
-};
+import { auditMessage, leadsApi, type LeadEnv } from './leads';
 
-type TelegramUpdate = {
-  message?: {
-    text?: string;
-    chat?: { id?: number; type?: string };
-  };
-};
+type BotEnv = LeadEnv & { TELEGRAM_WEBHOOK_SECRET?: string };
 
 export default {
   async fetch(request: Request, env: BotEnv): Promise<Response> {
     const { pathname } = new URL(request.url);
 
-    if (pathname === '/' && request.method === 'GET') {
-      return new Response('ProFin Bot працює');
-    }
-
-    if (pathname !== '/telegram/webhook') {
-      return new Response('Not Found', { status: 404 });
-    }
+    if (pathname === '/' && request.method === 'GET') return new Response('ProFin Bot працює');
+    if (pathname.startsWith('/api/')) return leadsApi(request, env, pathname);
+    if (pathname !== '/telegram/webhook') return new Response('Not Found', { status: 404 });
 
     if (request.method !== 'POST') {
-      return new Response('Method Not Allowed', {
-        status: 405,
-        headers: { Allow: 'POST' },
-      });
+      return new Response('Method Not Allowed', { status: 405, headers: { Allow: 'POST' } });
     }
 
-        const expectedSecret = env.TELEGRAM_WEBHOOK_SECRET;
-    const receivedSecret = request.headers.get('X-Telegram-Bot-Api-Secret-Token');
-
-    if (!expectedSecret || receivedSecret !== expectedSecret) {
-      console.warn('webhook-auth', {
-        secretConfigured: Boolean(expectedSecret),
-        headerReceived: Boolean(receivedSecret),
-        matchesAfterTrim: Boolean(
-          expectedSecret && receivedSecret &&
-          expectedSecret.trim() === receivedSecret.trim()
-        ),
-      });
-
+    const secret = env.TELEGRAM_WEBHOOK_SECRET;
+    if (!secret || request.headers.get('X-Telegram-Bot-Api-Secret-Token') !== secret) {
       return new Response('Forbidden', { status: 403 });
     }
 
-    let update: TelegramUpdate | null;
+    const update = await request.json().catch(() => null) as {
+      message?: Parameters<typeof auditMessage>[0];
+    } | null;
+    if (!update) return new Response('Invalid JSON', { status: 400 });
+
     try {
-      update = (await request.json()) as TelegramUpdate | null;
+      return await auditMessage(update.message, env);
     } catch {
-      return new Response('Invalid JSON', { status: 400 });
+      console.warn('audit-lead temporarily unavailable');
+      return new Response('Retry', { status: 503 });
     }
-
-    const message = update?.message;
-    const chat = message?.chat;
-    const command = message?.text;
-
-    if (chat?.type !== 'private' || !Number.isSafeInteger(chat.id) ||
-        typeof command !== 'string' || !/^\/start(?:\s|$)/.test(command)) {
-      return Response.json({ ok: true });
-    }
-
-    return Response.json({
-      method: 'sendMessage',
-      chat_id: chat.id,
-      text: 'Вітаємо! Це тестовий бот ProFin.',
-    });
   },
 };

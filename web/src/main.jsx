@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import '@xyflow/react/dist/style.css';
 import './styles.css';
+import { Cabinet, Leads } from './leads.jsx';
 
 const blocks = [
   { id: 'start', label: 'Старт', icon: Play, x: 0, width: 144 },
@@ -87,7 +88,8 @@ function Inspector({ block, contactField, setContactField }) {
   );
 }
 
-function App() {
+function App({ logout, expire }) {
+  const [showLeads, setShowLeads] = useState(false);
   const [nodes, setNodes, onNodesChange] = useNodesState(initialNodes);
   const [edges, setEdges, onEdgesChange] = useEdgesState(initialEdges);
   const [contactField, setContactField] = useState('phone');
@@ -115,10 +117,16 @@ function App() {
       <aside className="sidebar">
         <div className="brand">ProFin</div>
         <nav aria-label="Головне меню">
-          {navigation.map(([label, Icon]) => label === 'Воронки' ? (
-            <a className="nav-item" href="#constructor" aria-current="page" key={label}>
+                   {navigation.map(([label, Icon]) => ['Воронки', 'Заявки'].includes(label) ? (
+            <button
+              className="nav-item"
+              type="button"
+              key={label}
+              aria-current={showLeads === (label === 'Заявки') ? 'page' : undefined}
+              onClick={() => setShowLeads(label === 'Заявки')}
+            >
               <Icon size={24} aria-hidden="true" />{label}
-            </a>
+            </button>
           ) : (
             <button className="nav-item" type="button" disabled title="Екран ще не підключено" key={label}>
               <Icon size={24} aria-hidden="true" />{label}
@@ -127,13 +135,16 @@ function App() {
         </nav>
       </aside>
       <header className="header">
-        <h1>Аудит ProFin</h1>
+                <h1>{showLeads ? 'Заявки' : 'Аудит ProFin'}</h1>
         <div className="header-actions">
-          <button className="test-button" type="button" onClick={testFunnel}>Тестувати</button>
-          <button className="publish-button" type="button" disabled title="Потрібне підключення API">Опублікувати</button>
+          <button className="test-button" type="button" onClick={logout}>Вийти</button>
+          {!showLeads && <>
+            <button className="test-button" type="button" onClick={testFunnel}>Тестувати</button>
+            <button className="publish-button" type="button" disabled title="Потрібне підключення API">Опублікувати</button>
+          </>}
         </div>
       </header>
-      <main className="workspace" id="constructor">
+            {showLeads ? <Leads expire={expire} /> : <main className="workspace" id="constructor">
         <section className="canvas" aria-label="Схема воронки">
           <ReactFlow
             nodes={nodes} edges={edges} nodeTypes={nodeTypes} defaultEdgeOptions={edgeOptions}
@@ -155,9 +166,11 @@ function App() {
           )}
         </section>
         <Inspector block={selectedBlock} contactField={contactField} setContactField={setContactField} />
-      </main>
+      </main>}
     </div>
   );
 }
 
-createRoot(document.getElementById('root')).render(<App />);
+createRoot(document.getElementById('root')).render(
+  <Cabinet>{session => <App {...session} />}</Cabinet>
+);

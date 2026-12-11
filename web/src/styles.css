@@ -148,3 +148,29 @@ button:disabled { cursor: default; }
   .workspace { grid-template-columns: 1fr; grid-template-rows: minmax(320px, 50dvh) auto; }
   .inspector { border-left: 0; border-top: 1px solid var(--border); padding: 16px; }
 }
+
+.cabinet-login {
+  max-width: 420px;
+  margin: 12vh auto;
+  padding: 24px;
+}
+.cabinet-login form { display: grid; gap: 16px; }
+.cabinet-login input { width: 100%; padding: 12px; font: inherit; }
+.cabinet-login button, .leads-view > button {
+  padding: 10px 18px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--accent);
+  color: white;
+}
+.leads-view { padding: 24px; overflow: auto; min-width: 0; }
+.leads-view table {
+  width: 100%;
+  margin-top: 20px;
+  border-collapse: collapse;
+}
+.leads-view th, .leads-view td {
+  padding: 12px;
+  text-align: left;
+  border-bottom: 1px solid var(--border);
+}

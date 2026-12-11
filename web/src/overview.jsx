@@ -15,6 +15,7 @@ const dateFormat = new Intl.DateTimeFormat('uk-UA', {
 export function Overview({ expire }) {
   const [rows, setRows] = useState([]);
   const [status, setStatus] = useState('loading');
+const [selectedMetric, setSelectedMetric] = useState(null);
 
   async function refresh() {
     setStatus('loading');
@@ -124,7 +125,12 @@ export function Overview({ expire }) {
         aria-label="Ключові показники"
       >
         {metrics.map(({ label, value, icon: Icon, connected }) => (
-          <article className="overview-card" key={label}>
+          <button
+          type="button"
+          className="overview-card overview-card-clickable"
+          key={label}
+          onClick={() => setSelectedMetric(label)}
+          >
             <div className="overview-card-icon">
               <Icon size={24} />
             </div>
@@ -144,7 +150,7 @@ export function Overview({ expire }) {
                     ? 'Дані недоступні'
                     : 'За даними CRM'}
             </p>
-          </article>
+          </button>
         ))}
       </section>
 
@@ -183,6 +189,84 @@ export function Overview({ expire }) {
           )
         )}
       </section>
+
+      {selectedMetric && (
+  <div
+    className="overview-overlay"
+    onClick={() => setSelectedMetric(null)}
+  >
+    <aside
+      className="overview-drawer"
+      onClick={event => event.stopPropagation()}
+      aria-label={selectedMetric}
+    >
+      <div className="overview-drawer-header">
+        <h2>{selectedMetric}</h2>
+
+        <button
+          type="button"
+          className="overview-drawer-close"
+          aria-label="Закрити"
+          onClick={() => setSelectedMetric(null)}
+        >
+          ×
+        </button>
+      </div>
+
+      {selectedMetric === 'Нові заявки' ? (
+        <>
+          {status === 'loading' ? (
+            <p>Завантаження…</p>
+          ) : status === 'error' ? (
+            <p>Дані тимчасово недоступні.</p>
+          ) : (
+            <>
+              <div className="overview-drawer-total">
+                {newLeads}
+              </div>
+
+              {rows
+                .filter(row => String(row[5]).trim() === 'Нова')
+                .sort((a, b) => Date.parse(b[4]) - Date.parse(a[4]))
+                .map(([id, name, phone, source, date, state]) => (
+                  <article
+                    className="overview-detail-card"
+                    key={id}
+                  >
+                    <h3>{name}</h3>
+                    <p>Телефон: {phone}</p>
+                    <p>Джерело: {source}</p>
+                    <p>
+                      Дата: {
+                        Number.isFinite(Date.parse(date))
+                          ? dateFormat.format(new Date(date))
+                          : date
+                      }
+                    </p>
+                    <span className="overview-detail-status">
+                      {state}
+                    </span>
+                  </article>
+                ))}
+
+              {newLeads === 0 && (
+                <p>Нових заявок немає.</p>
+              )}
+            </>
+          )}
+        </>
+      ) : (
+        <div className="overview-detail-empty">
+          <h3>Джерело не підключено</h3>
+          <p>
+            Інформація з’явиться після підключення
+            відповідного модуля системи.
+          </p>
+        </div>
+      )}
+    </aside>
+  </div>
+)}
     </main>
   );
 }

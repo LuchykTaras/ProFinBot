@@ -55,7 +55,11 @@ async function sheets(env: LeadEnv, action: 'add' | 'list', row?: string[]) {
   if (res.status === 302 || res.status === 303) {
     const redirect = new URL(res.headers.get('Location') ?? '');
     if (redirect.origin !== 'https://script.googleusercontent.com') throw new Error('Sheets redirect');
-    res = await fetch(redirect, { redirect: 'error', signal });
+    res = await fetch(redirect, { redirect: 'manual', signal });
+
+if (res.status >= 300 && res.status < 400) {
+  throw new Error('Unexpected Sheets redirect');
+}
   }
 
   const data = await res.json() as { ok?: boolean; rows?: string[][] };

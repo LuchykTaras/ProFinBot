@@ -181,7 +181,8 @@ export async function leadsApi(req: Request, env: LeadEnv, path: string) {
   if (path === '/api/session') return json({ ok: true });
   try {
     return json({ ok: true, rows: await sheets(env, 'list') });
-  } catch {
+    } catch (error) {
+    console.error('Leads read failed:', error);
     return json({ ok: false }, 503);
   }
 }

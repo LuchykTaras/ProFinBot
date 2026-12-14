@@ -1,9 +1,14 @@
 import { auditMessage, leadsApi, type LeadEnv } from './leads';
+import { registerSubscriber } from './subscribers';
 
 type BotEnv = LeadEnv & { TELEGRAM_WEBHOOK_SECRET?: string };
 
 export default {
-  async fetch(request: Request, env: BotEnv): Promise<Response> {
+  async fetch(
+  request: Request,
+  env: BotEnv,
+  ctx: ExecutionContext
+): Promise<Response> {
     const { pathname } = new URL(request.url);
 
     if (pathname === '/' && request.method === 'GET') return new Response('ProFin Bot працює');
@@ -24,8 +29,14 @@ export default {
     } | null;
     if (!update) return new Response('Invalid JSON', { status: 400 });
 
-    try {
-      return await auditMessage(update.message, env);
+ctx.waitUntil(
+  registerSubscriber(update.message, env).catch(() => {
+    console.warn('Subscriber synchronization failed');
+  })
+);
+
+try {
+  return await auditMessage(update.message, env);
     } catch {
       console.warn('audit-lead temporarily unavailable');
       return new Response('Retry', { status: 503 });

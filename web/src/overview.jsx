@@ -17,10 +17,38 @@ const dateFormat = new Intl.DateTimeFormat('uk-UA', {
 export function Overview({ expire }) {
   const [rows, setRows] = useState([]);
   const [status, setStatus] = useState('loading');
+  const [subscribers, setSubscribers] = useState([]);
+const [subscriberStatus, setSubscriberStatus] = useState('loading');
 const [selectedMetric, setSelectedMetric] = useState(null);
 
+async function refreshSubscribers() {
+  setSubscriberStatus('loading');
+
+  try {
+    const res = await fetch('/api/subscribers', {
+      cache: 'no-store',
+      credentials: 'same-origin',
+    });
+
+    if (res.status === 401) return expire();
+    if (!res.ok) throw new Error();
+
+    const data = await res.json();
+
+    if (!data.ok || !Array.isArray(data.rows)) {
+      throw new Error();
+    }
+
+    setSubscribers(data.rows);
+    setSubscriberStatus('ready');
+  } catch {
+    setSubscriberStatus('error');
+  }
+}
+
   async function refresh() {
-    setStatus('loading');
+  void refreshSubscribers();
+  setStatus('loading');
 
     try {
       const res = await fetch('/api/leads', {
@@ -78,10 +106,15 @@ const [selectedMetric, setSelectedMetric] = useState(null);
       icon: AlertCircle,
     },
     {
-      label: 'Кількість підписників',
-      value: null,
-      icon: Users,
-    },
+  label: 'Кількість підписників',
+  value: subscriberStatus === 'ready'
+    ? subscribers.length
+    : null,
+  icon: Users,
+  connected: true,
+  metricStatus: subscriberStatus,
+  sourceLabel: 'За даними Telegram',
+},
     {
       label: 'Конверсія в заявку',
       value: null,
@@ -108,7 +141,10 @@ const [selectedMetric, setSelectedMetric] = useState(null);
           type="button"
           className="overview-refresh"
           onClick={refresh}
-          disabled={status === 'loading'}
+          disabled={
+          status === 'loading' ||
+          subscriberStatus === 'loading'
+          }
         >
           <RefreshCw size={18} />
           Оновити
@@ -126,7 +162,14 @@ const [selectedMetric, setSelectedMetric] = useState(null);
         className="overview-grid"
         aria-label="Ключові показники"
       >
-        {metrics.map(({ label, value, icon: Icon, connected }) => (
+        {metrics.map(({
+       label,
+       value,
+       icon: Icon,
+       connected,
+       metricStatus = status,
+       sourceLabel = 'За даними CRM',
+       }) => (
           <button
           type="button"
           className="overview-card overview-card-clickable"
@@ -144,14 +187,14 @@ const [selectedMetric, setSelectedMetric] = useState(null);
             </div>
 
             <p>
-              {!connected
-                ? 'Джерело не підключено'
-                : status === 'loading'
-                  ? 'Завантаження…'
-                  : status === 'error'
-                    ? 'Дані недоступні'
-                    : 'За даними CRM'}
-            </p>
+  {!connected
+    ? 'Джерело не підключено'
+    : metricStatus === 'loading'
+      ? 'Завантаження…'
+      : metricStatus === 'error'
+        ? 'Дані недоступні'
+        : sourceLabel}
+</p>
           </button>
         ))}
       </section>
@@ -257,8 +300,63 @@ const [selectedMetric, setSelectedMetric] = useState(null);
             </>
           )}
         </>
-      ) : (
-        <div className="overview-detail-empty">
+      ) : selectedMetric === 'Кількість підписників' ? (
+  <>
+    {subscriberStatus === 'loading' ? (
+      <p>Завантаження…</p>
+    ) : subscriberStatus === 'error' ? (
+      <p>Дані тимчасово недоступні.</p>
+    ) : (
+      <>
+        <div className="overview-drawer-total">
+          {subscribers.length}
+        </div>
+
+        {subscribers.map(user => (
+          <article
+            className="overview-detail-card"
+            key={user.subscriber_id}
+          >
+            <h3>
+              {`${user.first_name || ''} ${user.last_name || ''}`.trim()
+                || user.username
+                || user.telegram_user_id}
+            </h3>
+
+            <p>Username: {user.username ? `@${user.username}` : '—'}</p>
+            <p>Telegram ID: {user.telegram_user_id}</p>
+            <p>Джерело: {user.source}</p>
+            <p>
+              Реєстрація: {
+                Number.isFinite(Date.parse(user.created_at))
+                  ? dateFormat.format(new Date(user.created_at))
+                  : '—'
+              }
+            </p>
+            <p>
+              Остання активність: {
+                Number.isFinite(Date.parse(user.last_activity_at))
+                  ? dateFormat.format(new Date(user.last_activity_at))
+                  : '—'
+              }
+            </p>
+
+            <p>
+              Статус: {user.status === 'active'
+                ? 'Активний'
+                : user.status}
+            </p>
+          </article>
+        ))}
+
+        {subscribers.length === 0 && (
+          <p>Зареєстрованих учасників немає.</p>
+        )}
+      </>
+    )}
+  </>
+) : (
+  <div className="overview-detail-empty">
           <h3>Джерело не підключено</h3>
           <p>
             Інформація з’явиться після підключення

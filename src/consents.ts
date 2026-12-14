@@ -1,0 +1,327 @@
+import type { LeadEnv } from './leads';
+
+export type ConsentStatus = 'granted' | 'revoked';
+
+export type ConsentInput = {
+  subscriber_id: string;
+  topic_id: string;
+  status: ConsentStatus;
+  source: string;
+  event_id: string;
+  consent_version: string;
+  changed_at: number;
+};
+
+type ConsentEvent = ConsentInput & {
+  consent_id: string;
+  sync_status: string;
+};
+
+export const CONSENT_VERSION = '1.0';
+
+async function consentRequest(
+  env: LeadEnv,
+  action: string,
+  payload: Record<string, unknown> = {}
+) {
+  const url = new URL(env.SHEETS_URL);
+
+  if (
+    url.origin !== 'https://script.google.com' ||
+    !/^\/macros\/s\/[\w-]+\/exec$/.test(url.pathname) ||
+    !env.PROFIN_SHEETS_SECRET
+  ) {
+    throw new Error('Consent configuration invalid');
+  }
+
+  const signal = AbortSignal.timeout(12_000);
+
+  let res = await fetch(url, {
+    method: 'POST',
+    redirect: 'manual',
+    signal,
+    headers: {
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify({
+      ...payload,
+      action,
+      secret: env.PROFIN_SHEETS_SECRET
+    })
+  });
+
+  if (res.status === 302 || res.status === 303) {
+    const redirect = new URL(
+      res.headers.get('Location') ?? ''
+    );
+
+    if (
+      redirect.origin !==
+      'https://script.googleusercontent.com'
+    ) {
+      throw new Error('Invalid consent redirect');
+    }
+
+    res = await fetch(redirect, {
+      redirect: 'manual',
+      signal
+    });
+  }
+
+  if (!res.ok) {
+    throw new Error('Consent HTTP error');
+  }
+
+  const data = await res.json() as {
+    ok?: boolean;
+    rows?: string[][];
+    consent_id?: string;
+    created?: boolean;
+  };
+
+  if (data.ok !== true) {
+    throw new Error('Consent request failed');
+  }
+
+  return data;
+}
+
+export async function listSubscriptionTopics(
+  env: LeadEnv
+) {
+  const data = await consentRequest(
+    env,
+    'topics_list'
+  );
+
+  if (!Array.isArray(data.rows)) {
+    throw new Error('Invalid topics response');
+  }
+
+  return data.rows
+    .filter(row => row[3] === 'active')
+    .map(row => ({
+      topic_id: row[0],
+      name: row[1],
+      description: row[2],
+      status: row[3],
+      sort_order: Number(row[4])
+    }))
+    .sort((a, b) => a.sort_order - b.sort_order);
+}
+
+export async function listConsentHistory(
+  env: LeadEnv,
+  subscriberId: string
+) {
+  if (!/^tg-[1-9]\d{0,15}$/.test(subscriberId)) {
+    throw new Error('Invalid subscriber ID');
+  }
+
+  const data = await consentRequest(
+    env,
+    'consents_list',
+    { subscriber_id: subscriberId }
+  );
+
+  if (!Array.isArray(data.rows)) {
+    throw new Error('Invalid consents response');
+  }
+
+  return data.rows;
+}
+
+export async function syncConsent(
+  env: LeadEnv,
+  consentId: string
+) {
+  const db = env.AUDIT_DB;
+
+  const event = await db.prepare(`
+    SELECT *
+    FROM consent_events
+    WHERE consent_id = ?
+  `)
+    .bind(consentId)
+    .first<ConsentEvent>();
+
+  if (!event) {
+    throw new Error('Consent event not found');
+  }
+
+  if (event.sync_status === 'synced') {
+    return true;
+  }
+
+  try {
+    const result = await consentRequest(
+      env,
+      'consent_record',
+      {
+        consent: {
+          subscriber_id: event.subscriber_id,
+          topic_id: event.topic_id,
+          status: event.status,
+          source: event.source,
+          event_id: event.event_id,
+          consent_version: event.consent_version,
+          changed_at: new Date(
+            event.changed_at
+          ).toISOString()
+        }
+      }
+    );
+
+    if (result.consent_id !== consentId) {
+      throw new Error('Consent ID mismatch');
+    }
+
+    await db.batch([
+      db.prepare(`
+        UPDATE consent_events
+        SET sync_status = 'synced',
+            synced_at = ?,
+            last_error = NULL
+        WHERE consent_id = ?
+      `).bind(Date.now(), consentId),
+
+      db.prepare(`
+        UPDATE consent_state
+        SET sync_status = 'synced'
+        WHERE subscriber_id = ?
+          AND topic_id = ?
+          AND last_event_id = ?
+      `).bind(
+        event.subscriber_id,
+        event.topic_id,
+        event.event_id
+      )
+    ]);
+
+    return true;
+
+  } catch {
+    await db.batch([
+      db.prepare(`
+        UPDATE consent_events
+        SET sync_status = 'error',
+            sync_attempts = sync_attempts + 1,
+            next_retry_at = ?,
+            last_error = 'Synchronization failed'
+        WHERE consent_id = ?
+          AND sync_status != 'synced'
+      `).bind(Date.now() + 60_000, consentId),
+
+      db.prepare(`
+        UPDATE consent_state
+        SET sync_status = 'error'
+        WHERE subscriber_id = ?
+          AND topic_id = ?
+          AND last_event_id = ?
+          AND sync_status != 'synced'
+      `).bind(
+        event.subscriber_id,
+        event.topic_id,
+        event.event_id
+      )
+    ]);
+
+    return false;
+  }
+}
+
+export async function recordConsent(
+  env: LeadEnv,
+  input: ConsentInput
+) {
+  if (
+    !/^tg-[1-9]\d{0,15}$/.test(input.subscriber_id) ||
+    !/^[a-z0-9_-]{1,64}$/.test(input.topic_id) ||
+    !['granted', 'revoked'].includes(input.status) ||
+    !/^[a-zA-Z0-9_-]{1,64}$/.test(input.source) ||
+    !/^[a-zA-Z0-9:_-]{1,128}$/.test(input.event_id) ||
+    !/^[a-zA-Z0-9._-]{1,32}$/.test(input.consent_version) ||
+    !Number.isSafeInteger(input.changed_at) ||
+    input.changed_at <= 0 ||
+    input.changed_at > Date.now()
+  ) {
+    throw new Error('Invalid consent event');
+  }
+
+  const consentId = [
+    input.subscriber_id,
+    input.topic_id,
+    input.event_id
+  ].join(':');
+
+  const db = env.AUDIT_DB;
+
+  await db.batch([
+    db.prepare(`
+      INSERT INTO consent_events (
+        consent_id,
+        subscriber_id,
+        topic_id,
+        event_id,
+        status,
+        source,
+        consent_version,
+        changed_at
+      )
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(consent_id) DO NOTHING
+    `).bind(
+      consentId,
+      input.subscriber_id,
+      input.topic_id,
+      input.event_id,
+      input.status,
+      input.source,
+      input.consent_version,
+      input.changed_at
+    ),
+
+    db.prepare(`
+      INSERT INTO consent_state (
+        subscriber_id,
+        topic_id,
+        status,
+        consent_version,
+        last_event_id,
+        changed_at,
+        sync_status
+      )
+      SELECT
+        subscriber_id,
+        topic_id,
+        status,
+        consent_version,
+        event_id,
+        changed_at,
+        sync_status
+      FROM consent_events
+      WHERE consent_id = ?
+      ON CONFLICT(subscriber_id, topic_id)
+      DO UPDATE SET
+        status = excluded.status,
+        consent_version = excluded.consent_version,
+        last_event_id = excluded.last_event_id,
+        changed_at = excluded.changed_at,
+        sync_status = excluded.sync_status
+      WHERE
+        excluded.changed_at > consent_state.changed_at
+        OR (
+          excluded.changed_at = consent_state.changed_at
+          AND excluded.status = 'revoked'
+          AND consent_state.status = 'granted'
+        )
+    `).bind(consentId)
+  ]);
+
+  const synced = await syncConsent(env, consentId);
+
+  return {
+    consent_id: consentId,
+    synced
+  };
+}

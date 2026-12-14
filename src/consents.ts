@@ -325,3 +325,174 @@ export async function recordConsent(
     synced
   };
 }
+
+export async function applyConsentAction(
+  env: LeadEnv,
+  subscriberId: string,
+  revision: number,
+  eventId: string,
+  action: 'g' | 'r' | 'a',
+  topicId = ''
+) {
+  const db = env.AUDIT_DB;
+  const now = Date.now();
+  const status = action === 'g' ? 'granted' : 'revoked';
+
+  if (
+    !/^tg-[1-9]\d{0,15}$/.test(subscriberId) ||
+    !Number.isSafeInteger(revision) ||
+    revision < 0 ||
+    !/^[a-zA-Z0-9:_-]{1,128}$/.test(eventId) ||
+    !['g', 'r', 'a'].includes(action) ||
+    (action !== 'a' &&
+      !/^[a-z0-9_-]{1,58}$/.test(topicId))
+  ) {
+    throw new Error('Invalid consent action');
+  }
+
+  const guard = `
+    EXISTS (
+      SELECT 1 FROM consent_menu_revision
+      WHERE subscriber_id = ?
+        AND revision = ?
+    )
+  `;
+
+  const insert = action === 'a'
+    ? db.prepare(`
+        INSERT INTO consent_events (
+          consent_id,
+          subscriber_id,
+          topic_id,
+          event_id,
+          status,
+          source,
+          consent_version,
+          changed_at
+        )
+        SELECT
+          subscriber_id || ':' || topic_id || ':' || ?,
+          subscriber_id,
+          topic_id,
+          ?,
+          'revoked',
+          'telegram',
+          ?,
+          MAX(?, changed_at + 1)
+        FROM consent_state
+        WHERE subscriber_id = ?
+          AND ${guard}
+      `).bind(
+        eventId,
+        eventId,
+        CONSENT_VERSION,
+        now,
+        subscriberId,
+        subscriberId,
+        revision
+      )
+    : db.prepare(`
+        INSERT INTO consent_events (
+          consent_id,
+          subscriber_id,
+          topic_id,
+          event_id,
+          status,
+          source,
+          consent_version,
+          changed_at
+        )
+        SELECT
+          ?, ?, ?, ?, ?, 'telegram', ?,
+          MAX(?, COALESCE((
+            SELECT changed_at + 1
+            FROM consent_state
+            WHERE subscriber_id = ?
+              AND topic_id = ?
+          ), 0))
+        WHERE ${guard}
+      `).bind(
+        `${subscriberId}:${topicId}:${eventId}`,
+        subscriberId,
+        topicId,
+        eventId,
+        status,
+        CONSENT_VERSION,
+        now,
+        subscriberId,
+        topicId,
+        subscriberId,
+        revision
+      );
+
+  const results = await db.batch([
+    insert,
+
+    db.prepare(`
+      INSERT INTO consent_state (
+        subscriber_id,
+        topic_id,
+        status,
+        consent_version,
+        last_event_id,
+        changed_at,
+        sync_status
+      )
+      SELECT
+        subscriber_id,
+        topic_id,
+        status,
+        consent_version,
+        event_id,
+        changed_at,
+        sync_status
+      FROM consent_events
+      WHERE subscriber_id = ?
+        AND event_id = ?
+        AND ${guard}
+      ON CONFLICT(subscriber_id, topic_id)
+      DO UPDATE SET
+        status = excluded.status,
+        consent_version = excluded.consent_version,
+        last_event_id = excluded.last_event_id,
+        changed_at = excluded.changed_at,
+        sync_status = excluded.sync_status
+      WHERE excluded.changed_at > consent_state.changed_at
+    `).bind(
+      subscriberId,
+      eventId,
+      subscriberId,
+      revision
+    ),
+
+    db.prepare(`
+      UPDATE consent_menu_revision
+      SET revision = revision + 1
+      WHERE subscriber_id = ?
+        AND revision = ?
+    `).bind(subscriberId, revision)
+  ]);
+
+  return {
+    applied: results[2].meta.changes === 1
+  };
+}
+
+export async function syncPendingConsents(
+  env: LeadEnv,
+  subscriberId: string
+) {
+  const events = await env.AUDIT_DB.prepare(`
+    SELECT consent_id
+    FROM consent_events
+    WHERE subscriber_id = ?
+      AND sync_status != 'synced'
+    ORDER BY changed_at ASC
+    LIMIT 20
+  `).bind(subscriberId)
+    .all<{ consent_id: string }>();
+
+  for (const event of events.results) {
+    await syncConsent(env, event.consent_id);
+  }
+}

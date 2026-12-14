@@ -6,6 +6,14 @@ import {
 
 export const SUBSCRIPTIONS_BUTTON = 'Налаштувати підписки';
 
+export const MAIN_MENU = {
+  keyboard: [
+    [{ text: 'Залишити заявку' }],
+    [{ text: SUBSCRIPTIONS_BUTTON }]
+  ],
+  resize_keyboard: true
+};
+
 type SubscriptionState = {
   topic_id: string;
   status: 'granted' | 'revoked';
@@ -22,6 +30,20 @@ export async function buildSubscriptionMenu(
   }
 
   const subscriberId = 'tg-' + telegramId;
+
+  await env.AUDIT_DB.prepare(`
+  INSERT INTO consent_menu_revision (subscriber_id)
+  VALUES (?)
+  ON CONFLICT(subscriber_id) DO NOTHING
+`).bind(subscriberId).run();
+
+const revisionRow = await env.AUDIT_DB.prepare(`
+  SELECT revision
+  FROM consent_menu_revision
+  WHERE subscriber_id = ?
+`).bind(subscriberId).first<{ revision: number }>();
+
+const revision = revisionRow?.revision ?? 0;
 
   const topics = await listSubscriptionTopics(env);
 
@@ -60,7 +82,7 @@ export async function buildSubscriptionMenu(
         : '⬜';
 
     const action = granted || pending ? 'r' : 'g';
-    const callback = `sub:${action}:${topic.topic_id}`;
+    const callback = `sub:${action}:${revision}:${topic.topic_id}`;
 
     if (new TextEncoder().encode(callback).length > 64) {
       throw new Error('Subscription callback too long');
@@ -74,7 +96,7 @@ export async function buildSubscriptionMenu(
 
   keyboard.push([{
     text: '🔕 Відписатися від усіх',
-    callback_data: 'sub:all:revoke'
+    callback_data: `sub:a:${revision}`
   }]);
 
   keyboard.push([{

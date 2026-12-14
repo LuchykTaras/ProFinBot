@@ -1,3 +1,5 @@
+import { MAIN_MENU } from './subscription-menu';
+
 import { listSubscribers } from './subscribers';
 
 export type LeadEnv = {
@@ -31,10 +33,7 @@ const attributes = 'Path=/; HttpOnly; Secure; SameSite=Strict';
 const ttl = 28800;
 const cta = 'Залишити заявку';
 
-const menu = {
-  keyboard: [[{ text: cta }]],
-  resize_keyboard: true,
-};
+const menu = MAIN_MENU;
 const phoneMenu = {
   keyboard: [[{ text: 'Поділитися телефоном', request_contact: true }]],
   resize_keyboard: true,

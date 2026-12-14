@@ -1,7 +1,16 @@
+import {
+  handleSubscriptionMessage,
+  handleSubscriptionCallback,
+  type SubscriptionCallback
+} from './subscription-handler';
+
 import { auditMessage, leadsApi, type LeadEnv } from './leads';
 import { registerSubscriber } from './subscribers';
 
-type BotEnv = LeadEnv & { TELEGRAM_WEBHOOK_SECRET?: string };
+type BotEnv = LeadEnv & {
+  TELEGRAM_WEBHOOK_SECRET?: string;
+  TELEGRAM_BOT_TOKEN?: string;
+};
 
 export default {
   async fetch(
@@ -26,8 +35,22 @@ export default {
 
     const update = await request.json().catch(() => null) as {
       message?: Parameters<typeof auditMessage>[0];
+      callback_query?: SubscriptionCallback;
     } | null;
     if (!update) return new Response('Invalid JSON', { status: 400 });
+
+    if (update.callback_query) {
+  try {
+    return await handleSubscriptionCallback(
+      update.callback_query,
+      env,
+      ctx
+    ) ?? Response.json({ ok: true });
+  } catch {
+    console.warn('Subscription callback failed');
+    return new Response('Retry', { status: 503 });
+  }
+}
 
 ctx.waitUntil(
   registerSubscriber(update.message, env).catch(() => {
@@ -36,6 +59,16 @@ ctx.waitUntil(
 );
 
 try {
+  const subscriptionResponse =
+    await handleSubscriptionMessage(
+      update.message,
+      env
+    );
+
+  if (subscriptionResponse) {
+    return subscriptionResponse;
+  }
+
   return await auditMessage(update.message, env);
     } catch {
       console.warn('audit-lead temporarily unavailable');

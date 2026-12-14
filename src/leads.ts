@@ -1,3 +1,5 @@
+import { listSubscribers } from './subscribers';
+
 export type LeadEnv = {
   AUDIT_DB: D1Database;
   SHEETS_URL: string;
@@ -174,7 +176,16 @@ export async function leadsApi(req: Request, env: LeadEnv, path: string) {
     return json({ ok: true }, 200, cookie + '=' + exp + '.' + signature + '; Max-Age=' + ttl + '; ' + attributes);
   }
 
-  if (req.method !== 'GET' || !['/api/session', '/api/leads'].includes(path)) return json({ ok: false }, 404);
+  if (
+  req.method !== 'GET' ||
+  ![
+    '/api/session',
+    '/api/leads',
+    '/api/subscribers'
+  ].includes(path)
+) {
+  return json({ ok: false }, 404);
+}
   const pair = (req.headers.get('Cookie') ?? '').match(/(?:^|;\s*)__Host-profin-session=(\d+)\.([A-Za-z0-9+/]{43}=)(?:;|$)/);
   if (!pair || Number(pair[1]) <= Date.now() / 1000 ||
       !await crypto.subtle.verify(
@@ -183,6 +194,33 @@ export async function leadsApi(req: Request, env: LeadEnv, path: string) {
       )) return json({ ok: false }, 401);
 
   if (path === '/api/session') return json({ ok: true });
+
+  if (path === '/api/subscribers') {
+  try {
+    const rows = await listSubscribers(env);
+
+    return json({
+      ok: true,
+      total: rows.length,
+      rows: rows.map(row => ({
+        subscriber_id: row[0],
+        telegram_user_id: row[1],
+        chat_id: row[2],
+        username: row[3],
+        first_name: row[4],
+        last_name: row[5],
+        source: row[6],
+        status: row[7],
+        created_at: row[8],
+        last_activity_at: row[9],
+      })),
+    });
+  } catch {
+    console.error('Subscribers read failed');
+    return json({ ok: false }, 503);
+  }
+}
+
   try {
     return json({ ok: true, rows: await sheets(env, 'list') });
     } catch (error) {

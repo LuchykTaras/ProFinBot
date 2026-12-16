@@ -1,0 +1,8 @@
+{
+  "rewrites": [
+    {
+      "source": "/api/:path*",
+      "destination": "https://profin-bot.integ-profin.workers.dev/api/:path*"
+    }
+  ]
+}

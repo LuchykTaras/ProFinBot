@@ -1,0 +1,25 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "profin-bot",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-19",
+
+  "d1_databases": [
+    {
+      "binding": "AUDIT_DB",
+      "database_name": "profin-audit",
+      "database_id": "a106803b-44f4-443f-8e64-e37b0997ca15",
+      "remote": true
+    }
+  ],
+
+  "triggers": {
+    "crons": ["* * * * *"]
+  },
+
+  "observability": {
+    "enabled": true
+  },
+
+  "upload_source_maps": true
+}
